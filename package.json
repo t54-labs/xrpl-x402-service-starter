@@ -1,0 +1,27 @@
+{
+  "name": "xrpl-x402-service-starter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Starter template for a paid x402 API on the XRP Ledger, ready to list on the XRPL AI Hub",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node --env-file=.env --watch src/dev-server.js",
+    "start": "node src/dev-server.js",
+    "test": "node --test",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "ripple-address-codec": "^5.0.1",
+    "x402-xrpl": "^0.3.4"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "globals": "^17.15.0"
+  }
+}
