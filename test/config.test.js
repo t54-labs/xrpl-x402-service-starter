@@ -26,7 +26,7 @@ test("valid mainnet RLUSD config", () => {
   assert.equal(config.issuer, "rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De");
   assert.equal(config.facilitatorUrl, "https://xrpl-facilitator-mainnet.t54.ai");
   assert.equal(config.sourceTag, T54_SOURCE_TAG);
-  assert.deepEqual(config.invoiceStore, { kind: "memory" });
+  assert.equal(config.rpcUrl, "https://xrplcluster.com/");
 });
 
 test("testnet uses the testnet facilitator and RLUSD issuer", () => {
@@ -34,6 +34,7 @@ test("testnet uses the testnet facilitator and RLUSD issuer", () => {
   assert.equal(config.caip2, "xrpl:1");
   assert.equal(config.facilitatorUrl, "https://xrpl-facilitator-testnet.t54.ai");
   assert.equal(config.issuer, "rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV");
+  assert.equal(config.rpcUrl, "https://s.altnet.rippletest.net:51234/");
 });
 
 test("XRP price is converted to drops", () => {
@@ -68,10 +69,9 @@ test("FACILITATOR_URL must be https except on localhost", () => {
   assert.equal(loadConfig({ ...BASE, FACILITATOR_URL: "http://localhost:8011/" }).facilitatorUrl, "http://localhost:8011");
 });
 
-test("Redis store needs both URL and token", () => {
-  assert.match(problemsFor({ ...BASE, KV_REST_API_URL: "https://kv.example" })[0], /both KV_REST_API_URL/);
-  const config = loadConfig({ ...BASE, KV_REST_API_URL: "https://kv.example", KV_REST_API_TOKEN: "t" });
-  assert.deepEqual(config.invoiceStore, { kind: "redis", url: "https://kv.example", token: "t" });
+test("XRPL_RPC_URL overrides the ledger server", () => {
+  assert.equal(loadConfig({ ...BASE, XRPL_RPC_URL: "https://rpc.example/" }).rpcUrl, "https://rpc.example");
+  assert.match(problemsFor({ ...BASE, XRPL_RPC_URL: "http://rpc.example" })[0], /XRPL_RPC_URL must use https/);
 });
 
 test("RLUSD price range guard: $0.01 to $1", () => {

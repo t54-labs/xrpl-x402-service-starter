@@ -1,10 +1,36 @@
 import express from "express";
+import { FacilitatorClient } from "x402-xrpl";
 import { requirePayment } from "x402-xrpl/express";
-import { createRedisInvoiceStore } from "./invoiceStore.js";
+import { createInvoiceIdFactory, createStatelessInvoiceStore } from "./invoices.js";
+import { createLedgerClient, createReplayGuardedFacilitator } from "./replayGuard.js";
 import { MAX_TEXT_LENGTH, textStats } from "./textStats.js";
 
 /** The paid route. List this URL on the XRPL AI Hub. */
 export const PAID_PATH = "/api/text-stats";
+
+/** How long a quote stays payable, in seconds. Also the invoice lifetime. */
+export const QUOTE_TTL_SECONDS = 600;
+
+/**
+ * The payment requirements the SDK quotes for one invoice. The stateless
+ * invoice store rebuilds them from this on whichever instance the paid retry
+ * reaches; a test pins it to what the SDK actually sends in the 402.
+ */
+export function quoteFor(config, invoiceId) {
+  const extra = { sourceTag: config.sourceTag, invoiceId };
+  if (config.issuer) extra.issuer = config.issuer;
+  return [
+    {
+      scheme: "exact",
+      network: config.caip2,
+      amount: config.amount,
+      asset: config.assetCode,
+      payTo: config.payTo,
+      maxTimeoutSeconds: QUOTE_TTL_SECONDS,
+      extra,
+    },
+  ];
+}
 
 /**
  * Reads the optional `text` input from the query string (GET) or JSON body (POST).
@@ -27,14 +53,22 @@ function readTextInput(req, res, next) {
 }
 
 /**
- * Builds the Express app.
- * `facilitator` and `invoiceStore` are injectable for tests; by default the app
- * talks to the configured facilitator and picks the store from the config.
+ * Builds the Express app. Instances share no state: any instance can accept
+ * the paid retry for a 402 another instance issued.
+ * `facilitator`, `ledger` and `now` are injectable for tests.
  */
-export function createApp({ config, facilitator, invoiceStore } = {}) {
-  const store =
-    invoiceStore ??
-    (config.invoiceStore.kind === "redis" ? createRedisInvoiceStore(config.invoiceStore) : undefined);
+export function createApp({ config, facilitator, ledger, now = () => Date.now() } = {}) {
+  const guardedFacilitator = createReplayGuardedFacilitator({
+    facilitator: facilitator ?? new FacilitatorClient({ baseUrl: config.facilitatorUrl }),
+    ledger: ledger ?? createLedgerClient({ rpcUrl: config.rpcUrl }),
+    ttlSeconds: QUOTE_TTL_SECONDS,
+    now,
+  });
+  const invoiceStore = createStatelessInvoiceStore({
+    quoteFor: (invoiceId) => quoteFor(config, invoiceId),
+    ttlSeconds: QUOTE_TTL_SECONDS,
+    now,
+  });
 
   const app = express();
   app.disable("x-powered-by");
@@ -48,10 +82,12 @@ export function createApp({ config, facilitator, invoiceStore } = {}) {
     network: config.caip2,
     asset: config.assetCode,
     issuer: config.issuer,
-    facilitatorUrl: config.facilitatorUrl,
-    facilitator,
+    facilitator: guardedFacilitator,
     sourceTag: config.sourceTag,
-    invoiceStore: store,
+    maxTimeoutSeconds: QUOTE_TTL_SECONDS,
+    invoiceStore,
+    invoiceTtlSeconds: QUOTE_TTL_SECONDS,
+    invoiceIdFactory: createInvoiceIdFactory({ ttlSeconds: QUOTE_TTL_SECONDS, now }),
     description: "Text statistics: words, sentences, reading time and top words",
     mimeType: "application/json",
   });

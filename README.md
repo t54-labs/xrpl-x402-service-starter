@@ -68,7 +68,8 @@ curl -i "http://localhost:3000/api/text-stats?text=Hello%20world"
 | `src/service.js` | Routes and the x402 payment gate |
 | `src/config.js` | Environment variable validation and the price guard |
 | `src/textStats.js` | The paid work; replace it with yours |
-| `src/invoiceStore.js` | Optional Redis invoice store |
+| `src/invoices.js` | Stateless invoices, so any instance can take the paid retry |
+| `src/replayGuard.js` | One payment, one delivery, checked against the XRP Ledger |
 
 ## Change the price and the response
 
@@ -88,20 +89,31 @@ curl -i "http://localhost:3000/api/text-stats?text=Hello%20world"
 | `PRICE` | yes | Price per request in `ASSET` units, plain decimal, up to 6 decimals. RLUSD: `0.01` to `1`. |
 | `ASSET` | no | `RLUSD` (default) or `XRP`. |
 | `FACILITATOR_URL` | no | Defaults to the hosted t54 facilitator for `NETWORK`. |
-| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | no | Redis REST store for invoices (see below). `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` also work. |
+| `XRPL_RPC_URL` | no | rippled JSON-RPC server for the replay check. Defaults to `https://xrplcluster.com/` (mainnet) or `https://s.altnet.rippletest.net:51234/` (testnet). |
 | `PORT` | no | Local port, default `3000`. |
 
 Payments carry XRPL SourceTag `804681468` (t54's registered tag), which the hosted t54
 facilitators require. It is set in `src/config.js`.
 
-## Production notes
+## How payments stay single-use
 
-Each `402` issues an invoice that the paid retry must find again. By default invoices live
-in memory, which works for a single long-running server. On Vercel a paid retry can reach
-a different instance and be refused with `unknown_invoice_id` (the buyer is not charged,
-but the call fails). For real traffic, add Redis from the Vercel Marketplace (Upstash);
-it sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`, and the service picks them up on the
-next deploy.
+The service keeps no database, so it runs on any number of serverless instances.
+
+- **Stateless invoices.** The invoice id in each `402` carries its expiry (10 minutes).
+  Whichever instance gets the paid retry rebuilds the quote from its own settings, so the
+  buyer pays exactly that quote. The id grants nothing by itself, so it needs no secret.
+- **Replay guard.** The hosted facilitator answers a resent payment with the same success,
+  so that buyers can recover from a lost response. The service therefore checks the XRP
+  Ledger before settling: a signed payment can be applied only once, and if a ledger
+  server already knows the transaction, the request is refused before anything is settled
+  or delivered. If the ledger cannot be read, the request is refused and nothing is charged.
+- **Lost responses.** If an instance never hears back from the facilitator, a retry of the
+  same payment on that instance settles again and is delivered once. A retry that reaches
+  another instance cannot be told apart from a replay and is refused.
+- **Limit.** Two copies of one payment sent at the same moment to two instances are
+  serialized by the facilitator (one settles, the other is refused while it runs). A copy
+  whose ledger check runs in the instant before the payment reaches the ledger, and whose
+  settle call arrives just after, could still be delivered twice.
 
 ## License
 

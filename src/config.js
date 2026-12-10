@@ -13,11 +13,13 @@ export const NETWORKS = {
   mainnet: {
     caip2: "xrpl:0",
     facilitatorUrl: "https://xrpl-facilitator-mainnet.t54.ai",
+    rpcUrl: "https://xrplcluster.com/",
     rlusdIssuer: "rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De",
   },
   testnet: {
     caip2: "xrpl:1",
     facilitatorUrl: "https://xrpl-facilitator-testnet.t54.ai",
+    rpcUrl: "https://s.altnet.rippletest.net:51234/",
     rlusdIssuer: "rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV",
   },
 };
@@ -88,18 +90,6 @@ function readUrl(raw, name, problems) {
   return url.toString().replace(/\/+$/, "");
 }
 
-function readInvoiceStore(env, problems) {
-  const url = env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL;
-  const token = env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url && !token) return { kind: "memory" };
-  if (!url || !token) {
-    problems.push("Set both KV_REST_API_URL and KV_REST_API_TOKEN (or both UPSTASH_REDIS_REST_*), or neither");
-    return null;
-  }
-  const restUrl = readUrl(url, "KV_REST_API_URL", problems);
-  return restUrl ? { kind: "redis", url: restUrl, token } : null;
-}
-
 /**
  * Reads and validates the service configuration from environment variables.
  * Throws a ConfigError that lists every problem at once.
@@ -145,7 +135,10 @@ export function loadConfig(env = process.env) {
     facilitatorUrl = readUrl(value("FACILITATOR_URL"), "FACILITATOR_URL", problems);
   }
 
-  const invoiceStore = readInvoiceStore(env, problems);
+  let rpcUrl = network?.rpcUrl ?? null;
+  if (value("XRPL_RPC_URL")) {
+    rpcUrl = readUrl(value("XRPL_RPC_URL"), "XRPL_RPC_URL", problems);
+  }
 
   if (problems.length > 0) throw new ConfigError(problems);
 
@@ -161,7 +154,7 @@ export function loadConfig(env = process.env) {
     assetCode: isXrp ? "XRP" : RLUSD_CURRENCY_HEX,
     issuer: isXrp ? undefined : network.rlusdIssuer,
     facilitatorUrl,
+    rpcUrl,
     sourceTag: T54_SOURCE_TAG,
-    invoiceStore,
   });
 }
