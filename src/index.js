@@ -1,4 +1,6 @@
-// Vercel entry point. Vercel detects this Express app and runs it as a function.
+// Vercel entry point. Vercel runs this file as a function only if it imports express itself;
+// without the next line the build succeeds, but every URL answers 404.
+import "express";
 import { createApp, createMisconfiguredApp } from "./service.js";
 import { ConfigError, loadConfig } from "./config.js";
 

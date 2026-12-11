@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 test("Vercel entry exports a request handler even when misconfigured", async () => {
@@ -12,4 +13,11 @@ test("Vercel entry exports a request handler even when misconfigured", async () 
   server.close();
   assert.equal(res.status, 500);
   assert.equal((await res.json()).error, "invalid_configuration");
+});
+
+test("Vercel runs the entry as an Express function, not as static files", async () => {
+  const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
+  assert.equal(JSON.parse(await read("vercel.json")).framework, "express");
+  // Vercel's own rule: the entry file itself must import express.
+  assert.match(await read("src/index.js"), /(?:from|require|import)\s*(?:\(\s*)?["']express["']/);
 });
