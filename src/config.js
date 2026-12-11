@@ -59,9 +59,10 @@ function formatMicro(micro) {
  * to be at least one drop.
  */
 export function checkPrice(price, asset) {
+  const name = asset === "XRP" ? "PRICE_XRP" : "PRICE";
   const micro = parsePriceMicro(price);
   if (micro === null) {
-    return { error: `PRICE must be a plain decimal with at most 6 decimals, like "0.05" (got "${price}")` };
+    return { error: `${name} must be a plain decimal with at most 6 decimals, like "0.05" (got "${price}")` };
   }
   if (asset === "RLUSD" && (micro < MIN_RLUSD_MICRO || micro > MAX_RLUSD_MICRO)) {
     return {
@@ -69,7 +70,7 @@ export function checkPrice(price, asset) {
     };
   }
   if (micro <= 0n) {
-    return { error: `PRICE must be greater than 0 (got "${price}")` };
+    return { error: `${name} must be greater than 0 (got "${price}")` };
   }
   return { micro, display: formatMicro(micro) };
 }
@@ -115,19 +116,24 @@ export function loadConfig(env = process.env) {
     problems.push(`NETWORK must be "mainnet" or "testnet" (got "${value("NETWORK")}")`);
   }
 
-  const asset = (value("ASSET") || "RLUSD").toUpperCase();
-  if (asset !== "RLUSD" && asset !== "XRP") {
-    problems.push(`ASSET must be "RLUSD" or "XRP" (got "${value("ASSET")}")`);
+  // Earlier versions priced in one currency, named by ASSET. Refuse it rather than
+  // read an XRP price as RLUSD.
+  if (value("ASSET")) {
+    problems.push("ASSET is no longer used: set PRICE for RLUSD and PRICE_XRP for XRP, then remove ASSET");
   }
 
-  const rawPrice = value("PRICE");
-  let price = null;
-  if (!rawPrice) {
-    problems.push(`PRICE is required: the price per request in ${asset}, like "0.05"`);
-  } else if (asset === "RLUSD" || asset === "XRP") {
-    const checked = checkPrice(rawPrice, asset);
+  // RLUSD comes first: the XRPL AI Hub lists the first option, and a buyer with no
+  // preference pays it.
+  const prices = [];
+  for (const [asset, name] of [["RLUSD", "PRICE"], ["XRP", "PRICE_XRP"]]) {
+    const raw = value(name);
+    if (!raw) continue;
+    const checked = checkPrice(raw, asset);
     if (checked.error) problems.push(checked.error);
-    else price = checked;
+    prices.push({ asset, ...checked });
+  }
+  if (prices.length === 0) {
+    problems.push('PRICE or PRICE_XRP is required: the price per request in RLUSD or XRP, like "0.05". Set both to accept both');
   }
 
   let facilitatorUrl = network?.facilitatorUrl ?? null;
@@ -142,17 +148,17 @@ export function loadConfig(env = process.env) {
 
   if (problems.length > 0) throw new ConfigError(problems);
 
-  const isXrp = asset === "XRP";
   return Object.freeze({
     payTo,
     network: networkName,
     caip2: network.caip2,
-    asset,
-    price: price.display,
-    // What the SDK quotes: XRP in drops, RLUSD as the XRPL value string.
-    amount: isXrp ? price.micro.toString() : price.display,
-    assetCode: isXrp ? "XRP" : RLUSD_CURRENCY_HEX,
-    issuer: isXrp ? undefined : network.rlusdIssuer,
+    // One entry per accepted currency. The buyer pays exactly one of them.
+    // `amount` is what the SDK quotes: XRP in drops, RLUSD as the XRPL value string.
+    options: prices.map(({ asset, micro, display }) =>
+      asset === "XRP"
+        ? { asset, price: display, amount: micro.toString(), assetCode: "XRP" }
+        : { asset, price: display, amount: display, assetCode: RLUSD_CURRENCY_HEX, issuer: network.rlusdIssuer },
+    ),
     facilitatorUrl,
     rpcUrl,
     sourceTag: T54_SOURCE_TAG,

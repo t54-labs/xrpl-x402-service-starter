@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 test("Vercel entry exports a request handler even when misconfigured", async () => {
-  for (const name of ["PAY_TO", "NETWORK", "PRICE"]) delete process.env[name];
+  for (const name of ["PAY_TO", "NETWORK", "PRICE", "PRICE_XRP"]) delete process.env[name];
   const { default: app } = await import("../src/index.js");
   assert.equal(typeof app, "function");
 

@@ -7,7 +7,7 @@ import { createApp, createMisconfiguredApp, PAID_PATH, QUOTE_TTL_SECONDS, quoteF
 
 const ADDRESS = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh";
 const PAYER = "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe";
-const config = loadConfig({ PAY_TO: ADDRESS, NETWORK: "mainnet", PRICE: "0.05" });
+const config = loadConfig({ PAY_TO: ADDRESS, NETWORK: "mainnet", PRICE: "0.05", PRICE_XRP: "0.25" });
 
 /**
  * A fake XRP Ledger plus a fake facilitator that behaves like the hosted one:
@@ -55,11 +55,12 @@ after(() => servers.forEach((s) => s.close()));
 
 const decode = (header) => JSON.parse(Buffer.from(header, "base64").toString("utf8"));
 
-async function quote(base) {
+async function quotes(base) {
   const res = await fetch(`${base}${PAID_PATH}`);
   assert.equal(res.status, 402);
-  return decode(res.headers.get("payment-required")).accepts[0];
+  return decode(res.headers.get("payment-required")).accepts;
 }
+const quote = async (base) => (await quotes(base))[0];
 
 /** What a buyer sends: a (fake) signed transaction bound to the quoted invoice. */
 function pay(accepted) {
@@ -84,9 +85,9 @@ test("unpaid GET answers 402 with valid XRPL payment requirements", async () => 
 
   assert.equal(required.x402Version, 2);
   assert.match(required.resource.url, new RegExp(`${PAID_PATH}$`));
-  assert.equal(required.accepts.length, 1);
+  assert.equal(required.accepts.length, 2);
 
-  const [option] = required.accepts;
+  const [option, xrp] = required.accepts; // the Hub registers the first one
   assert.equal(option.scheme, "exact");
   assert.equal(option.network, "xrpl:0"); // the Hub requires mainnet first
   assert.equal(option.payTo, ADDRESS);
@@ -98,8 +99,14 @@ test("unpaid GET answers 402 with valid XRPL payment requirements", async () => 
   assert.match(option.extra.invoiceId, /^[0-9A-F]{32}$/);
   assert.equal(option.maxTimeoutSeconds, QUOTE_TTL_SECONDS);
 
+  assert.equal(xrp.asset, "XRP");
+  assert.equal(xrp.amount, "250000"); // drops
+  assert.equal(xrp.network, "xrpl:0");
+  assert.equal(xrp.payTo, ADDRESS);
+  assert.deepEqual(xrp.extra, { sourceTag: 804681468, invoiceId: option.extra.invoiceId }, "XRP has no issuer");
+
   // Any instance rebuilds exactly this quote from the invoice id alone.
-  assert.deepEqual(quoteFor(config, option.extra.invoiceId), [option]);
+  assert.deepEqual(quoteFor(config, option.extra.invoiceId), [option, xrp]);
 });
 
 test("unpaid POST {} also answers 402", async () => {
@@ -124,7 +131,40 @@ test("a paid request gets the JSON result", async () => {
   assert.deepEqual(body.result.topWords[0], { word: "hello", count: 2 });
   assert.equal(body.payment.network, "xrpl:0");
   assert.equal(body.payment.payer, PAYER);
+  assert.deepEqual([body.payment.amount, body.payment.asset], ["0.05", "RLUSD"]);
   assert.deepEqual(network.calls, ["verify", "settle"]);
+});
+
+test("the buyer may pay in XRP, also on another instance", async () => {
+  const network = fakeNetwork();
+  const instanceA = await startInstance(network);
+  const instanceB = await startInstance(network);
+  const [, xrp] = await quotes(instanceA);
+  const res = await paidGet(instanceB, pay(xrp));
+  assert.equal(res.status, 200);
+  const { payment } = await res.json();
+  assert.deepEqual([payment.amount, payment.asset], ["0.25", "XRP"]);
+});
+
+test("one currency cannot be paid at the other's terms", async () => {
+  const network = fakeNetwork();
+  const base = await startInstance(network);
+  const [rlusd, xrp] = await quotes(base);
+  for (const mixed of [{ ...xrp, amount: rlusd.amount }, { ...rlusd, asset: xrp.asset }, { ...rlusd, amount: "0.01" }]) {
+    const res = await paidGet(base, pay(mixed));
+    assert.equal(res.status, 402);
+    assert.equal((await res.json()).error, "payment_requirements_mismatch");
+  }
+  assert.equal(network.calls.length, 0);
+});
+
+test("with one price set, only that currency is quoted", async () => {
+  for (const [env, asset] of [[{ PRICE: "0.05" }, config.options[0].assetCode], [{ PRICE_XRP: "0.25" }, "XRP"]]) {
+    const single = loadConfig({ PAY_TO: ADDRESS, NETWORK: "mainnet", ...env });
+    const accepts = await quotes(await startInstance(fakeNetwork(), { config: single }));
+    assert.deepEqual(accepts.map((a) => a.asset), [asset]);
+    assert.deepEqual(quoteFor(single, accepts[0].extra.invoiceId), accepts);
+  }
 });
 
 test("two instances: the paid retry reaches a fresh instance and succeeds", async () => {
@@ -218,7 +258,9 @@ test("free routes are not gated", async () => {
   const base = await startInstance(fakeNetwork());
   const index = await fetch(`${base}/`);
   assert.equal(index.status, 200);
-  assert.equal((await index.json()).paidEndpoint, PAID_PATH);
+  const about = await index.json();
+  assert.equal(about.paidEndpoint, PAID_PATH);
+  assert.deepEqual(about.prices, [{ amount: "0.05", asset: "RLUSD" }, { amount: "0.25", asset: "XRP" }]);
   assert.equal((await fetch(`${base}/health`)).status, 200);
   assert.equal((await fetch(`${base}/nope`)).status, 404);
 });

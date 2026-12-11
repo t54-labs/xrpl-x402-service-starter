@@ -20,10 +20,15 @@ test("valid mainnet RLUSD config", () => {
   const config = loadConfig(BASE);
   assert.equal(config.payTo, ADDRESS);
   assert.equal(config.caip2, "xrpl:0");
-  assert.equal(config.asset, "RLUSD");
-  assert.equal(config.amount, "0.05");
-  assert.equal(config.assetCode, "524C555344000000000000000000000000000000");
-  assert.equal(config.issuer, "rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De");
+  assert.deepEqual(config.options, [
+    {
+      asset: "RLUSD",
+      price: "0.05",
+      amount: "0.05",
+      assetCode: "524C555344000000000000000000000000000000",
+      issuer: "rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De",
+    },
+  ]);
   assert.equal(config.facilitatorUrl, "https://xrpl-facilitator-mainnet.t54.ai");
   assert.equal(config.sourceTag, T54_SOURCE_TAG);
   assert.equal(config.rpcUrl, "https://xrplcluster.com/");
@@ -33,16 +38,23 @@ test("testnet uses the testnet facilitator and RLUSD issuer", () => {
   const config = loadConfig({ ...BASE, NETWORK: "testnet" });
   assert.equal(config.caip2, "xrpl:1");
   assert.equal(config.facilitatorUrl, "https://xrpl-facilitator-testnet.t54.ai");
-  assert.equal(config.issuer, "rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV");
+  assert.equal(config.options[0].issuer, "rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV");
   assert.equal(config.rpcUrl, "https://s.altnet.rippletest.net:51234/");
 });
 
 test("XRP price is converted to drops", () => {
-  const config = loadConfig({ ...BASE, ASSET: "xrp", PRICE: "0.25" });
-  assert.equal(config.asset, "XRP");
-  assert.equal(config.assetCode, "XRP");
-  assert.equal(config.amount, "250000");
-  assert.equal(config.issuer, undefined);
+  const config = loadConfig({ ...BASE, PRICE: "", PRICE_XRP: "0.25" });
+  assert.deepEqual(config.options, [{ asset: "XRP", price: "0.25", amount: "250000", assetCode: "XRP" }]);
+});
+
+test("both prices accept both currencies, RLUSD first", () => {
+  const { options } = loadConfig({ ...BASE, PRICE_XRP: "0.25" });
+  assert.deepEqual(options.map((o) => [o.asset, o.amount]), [["RLUSD", "0.05"], ["XRP", "250000"]]);
+});
+
+test("a bad price names its own variable, and the good one does not hide it", () => {
+  assert.deepEqual(problemsFor({ ...BASE, PRICE_XRP: "free" }).map((p) => p.split(" ")[0]), ["PRICE_XRP"]);
+  assert.deepEqual(problemsFor({ ...BASE, PRICE: "5", PRICE_XRP: "0" }).map((p) => p.split(" ")[0]), ["PRICE", "PRICE_XRP"]);
 });
 
 test("missing variables are all reported at once", () => {
@@ -50,7 +62,7 @@ test("missing variables are all reported at once", () => {
   assert.equal(problems.length, 3);
   assert.match(problems[0], /PAY_TO is required/);
   assert.match(problems[1], /NETWORK is required/);
-  assert.match(problems[2], /PRICE is required/);
+  assert.match(problems[2], /PRICE or PRICE_XRP is required/);
 });
 
 test("rejects invalid addresses and secret seeds in PAY_TO", () => {
@@ -58,9 +70,9 @@ test("rejects invalid addresses and secret seeds in PAY_TO", () => {
   assert.match(problemsFor({ ...BASE, PAY_TO: `s${"X".repeat(28)}` })[0], /secret seed/);
 });
 
-test("rejects unknown NETWORK and ASSET", () => {
+test("rejects an unknown NETWORK and the retired ASSET", () => {
   assert.match(problemsFor({ ...BASE, NETWORK: "devnet" })[0], /NETWORK must be/);
-  assert.match(problemsFor({ ...BASE, ASSET: "USDC" })[0], /ASSET must be/);
+  assert.match(problemsFor({ ...BASE, ASSET: "XRP" })[0], /ASSET is no longer used/);
 });
 
 test("FACILITATOR_URL must be https except on localhost", () => {

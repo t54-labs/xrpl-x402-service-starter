@@ -17,19 +17,19 @@ export const QUOTE_TTL_SECONDS = 600;
  * reaches; a test pins it to what the SDK actually sends in the 402.
  */
 export function quoteFor(config, invoiceId) {
-  const extra = { sourceTag: config.sourceTag, invoiceId };
-  if (config.issuer) extra.issuer = config.issuer;
-  return [
-    {
-      scheme: "exact",
-      network: config.caip2,
-      amount: config.amount,
-      asset: config.assetCode,
-      payTo: config.payTo,
-      maxTimeoutSeconds: QUOTE_TTL_SECONDS,
-      extra,
+  return config.options.map((option) => ({
+    scheme: "exact",
+    network: config.caip2,
+    amount: option.amount,
+    asset: option.assetCode,
+    payTo: config.payTo,
+    maxTimeoutSeconds: QUOTE_TTL_SECONDS,
+    extra: {
+      ...(option.issuer ? { issuer: option.issuer } : {}),
+      sourceTag: config.sourceTag,
+      invoiceId,
     },
-  ];
+  }));
 }
 
 /**
@@ -77,11 +77,12 @@ export function createApp({ config, facilitator, ledger, now = () => Date.now() 
   app.use(express.json({ limit: "100kb" }));
 
   const paymentGate = requirePayment({
-    price: config.amount,
+    // `price` is required by the SDK; `paymentOptions` is what the 402 quotes. The issuer
+    // belongs to the RLUSD option only: set at the top level, the SDK would add it to XRP too.
+    price: config.options[0].amount,
+    paymentOptions: config.options.map(({ assetCode, amount, issuer }) => ({ asset: assetCode, amount, issuer })),
     payToAddress: config.payTo,
     network: config.caip2,
-    asset: config.assetCode,
-    issuer: config.issuer,
     facilitator: guardedFacilitator,
     sourceTag: config.sourceTag,
     maxTimeoutSeconds: QUOTE_TTL_SECONDS,
@@ -94,12 +95,16 @@ export function createApp({ config, facilitator, ledger, now = () => Date.now() 
 
   const paidHandler = (_req, res) => {
     const settlement = res.locals.x402?.settlement;
+    const paid = res.locals.x402?.paymentRequirements;
+    const option = config.options.find((o) => o.assetCode === paid?.asset);
     res.json({
       result: textStats(res.locals.text),
       payment: {
         transaction: settlement?.transaction ?? null,
         network: settlement?.network ?? config.caip2,
         payer: res.locals.x402?.payer ?? null,
+        amount: option?.price ?? null,
+        asset: option?.asset ?? null,
       },
     });
   };
@@ -113,7 +118,8 @@ export function createApp({ config, facilitator, ledger, now = () => Date.now() 
       name: "xrpl-x402-service-starter",
       paidEndpoint: PAID_PATH,
       usage: `GET ${PAID_PATH}?text=... or POST ${PAID_PATH} with {"text": "..."}`,
-      price: { amount: config.price, asset: config.asset, network: config.caip2 },
+      network: config.caip2,
+      prices: config.options.map(({ price, asset }) => ({ amount: price, asset })),
       payTo: config.payTo,
     });
   });
