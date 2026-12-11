@@ -16,12 +16,16 @@
   },
   "dependencies": {
     "express": "^5.3.0",
-    "ripple-address-codec": "^5.0.1",
+    "ripple-address-codec": "5.0.0",
     "x402-xrpl": "^0.3.4"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "eslint": "^10.16.0",
     "globals": "^17.15.0"
+  },
+  "overrides": {
+    "@xrplf/isomorphic": "1.0.1",
+    "ripple-address-codec": "$ripple-address-codec"
   }
 }
